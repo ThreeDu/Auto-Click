@@ -115,7 +115,7 @@ pub struct ClickerConfig {
     pub jitter_position_px: i64,
     pub always_on_top: bool,
     pub language: String,
-    pub theme: String,
+    pub theme: String, // unused since the light theme was dropped; kept so profiles round-trip
     pub macro_steps: Vec<MacroStep>,
     pub macro_repeat_mode: String,
     pub macro_repeat_count: i64,

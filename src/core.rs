@@ -30,13 +30,6 @@ impl CaptureTarget {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub enum StatusKind {
-    Info,
-    Ok,
-    Error,
-}
-
 /// Transient state shared with the UI (not saved).
 pub struct State {
     pub recording: bool,
@@ -47,7 +40,8 @@ pub struct State {
     /// Which control the status line belongs to (the last capture started)
     pub last_capture: Option<CaptureTarget>,
     capture_mods: HashSet<u32>,
-    pub status: Option<(String, StatusKind)>,
+    /// Why the last key capture was refused (shown in red); success shows nothing
+    pub status: Option<String>,
     pub hud_visible: bool,
     cps_start: Instant,
 }
@@ -271,13 +265,8 @@ impl Core {
         s.capture = Some(target);
         s.last_capture = Some(target);
         s.capture_mods.clear();
-        s.status = Some((t("press_key_hint").into(), StatusKind::Info));
+        s.status = None;
         drop(s);
-        self.repaint();
-    }
-
-    pub fn set_status(&self, msg: impl Into<String>, kind: StatusKind) {
-        self.lock_state().status = Some((msg.into(), kind));
         self.repaint();
     }
 
@@ -438,12 +427,12 @@ impl Core {
         s.capture = None;
         let combo = hotkey::combo_string(&s.capture_mods, vk);
         drop(s);
-        let status = if vk == 0x1B {
-            (t("binding_cancelled").into(), StatusKind::Info)
+        let error = if vk == 0x1B {
+            None // cancelled
         } else if let Some(vks) = hotkey::parse(&combo) {
             let mut c = self.lock_cfg();
             if let Some(other) = conflict(&c, target, &vks) {
-                (format!("{} [{}]", t("key_conflict"), hotkey::display(&other)), StatusKind::Error)
+                Some(format!("{} [{}]", t("key_conflict"), hotkey::display(&other)))
             } else {
                 match target {
                     CaptureTarget::Click => c.hotkey = combo.clone(),
@@ -460,12 +449,13 @@ impl Core {
                         }
                     }
                 }
-                (format!("{} [{}]", t("key_set"), hotkey::display(&combo)), StatusKind::Ok)
+                None
             }
         } else {
-            (format!("{} {combo}", t("invalid_key")), StatusKind::Error)
+            Some(format!("{} {combo}", t("invalid_key")))
         };
-        self.set_status(status.0, status.1);
+        self.lock_state().status = error;
+        self.repaint();
         true
     }
 

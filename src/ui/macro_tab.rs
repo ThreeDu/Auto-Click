@@ -1,7 +1,7 @@
 //! MACRO tab: step list, recording, loop options, run button.
 use super::auto_tab::combo;
 use super::theme::{self, bold, btn, caption, readout, Palette};
-use super::{capture_status, key_cell, key_label, num_field, right, Act, Snap};
+use super::{capture_status, card_header, status_height, key_cell, key_label, num_field, right, Act, Snap};
 use crate::core::CaptureTarget;
 use crate::config::{ClickerConfig, MacroStep};
 use crate::i18n::t;
@@ -10,17 +10,16 @@ const ACTIONS: [&str; 6] = ["click_left", "click_right", "click_middle", "move",
 /// (i18n key or literal, width) shared by the header and every row so they line up.
 const COLUMNS: [(&str, f32); 6] = [("#", 24.0), ("action", 132.0), ("X", 70.0), ("Y", 70.0), ("delay", 84.0), ("", 26.0)];
 const ROW_MARGIN: egui::Margin = egui::Margin { left: 6, right: 4, top: 2, bottom: 2 };
-const LIST_HEIGHT: f32 = 224.0;
+const LIST_HEIGHT: f32 = 218.0;
 
 pub fn show(ui: &mut egui::Ui, cfg: &mut ClickerConfig, snap: &Snap, p: &Palette, acts: &mut Vec<Act>) {
     let w = ui.available_width();
 
     theme::card(p).show(ui, |ui| {
         ui.set_width(w - 22.0);
-        ui.horizontal(|ui| {
-            ui.label(theme::title(p, t("macro_title")));
-            let total: i64 = cfg.macro_steps.iter().map(|s| s.delay_ms).sum();
-            right(ui, |ui| ui.label(readout(format!("{} {} · {total} MS", cfg.macro_steps.len(), t("steps")))));
+        let total: i64 = cfg.macro_steps.iter().map(|s| s.delay_ms).sum();
+        card_header(ui, p, t("macro_title"), |ui| {
+            ui.label(readout(format!("{} {} · {total} MS", cfg.macro_steps.len(), t("steps"))));
         });
         ui.horizontal(|ui| {
             if ui.button(btn(&format!("+ {}", t("add_step")))).clicked() {
@@ -45,7 +44,7 @@ pub fn show(ui: &mut egui::Ui, cfg: &mut ClickerConfig, snap: &Snap, p: &Palette
             });
         });
 
-        ui.add_space(2.0);
+        let list_h = LIST_HEIGHT - status_height(ui, snap, |c| matches!(c, CaptureTarget::MacroStep(_)));
         let mut remove = None;
         let [c0, c1, c2, c3, c4, c5] = COLUMNS.map(|c| c.1);
         egui::Frame::new().fill(p.base).corner_radius(theme::RADIUS_CONTROL).inner_margin(4).show(ui, |ui| {
@@ -58,10 +57,10 @@ pub fn show(ui: &mut egui::Ui, cfg: &mut ClickerConfig, snap: &Snap, p: &Palette
                     }
                 });
             });
-            egui::ScrollArea::vertical().max_height(LIST_HEIGHT).min_scrolled_height(LIST_HEIGHT).auto_shrink([false, false]).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(list_h).min_scrolled_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 if cfg.macro_steps.is_empty() {
-                    ui.add_space(LIST_HEIGHT / 2.0 - 12.0);
+                    ui.add_space(list_h / 2.0 - 12.0);
                     ui.vertical_centered(|ui| ui.label(egui::RichText::new(t("no_steps")).color(p.dim)));
                 }
                 for (i, step) in cfg.macro_steps.iter_mut().enumerate() {
@@ -113,7 +112,6 @@ pub fn show(ui: &mut egui::Ui, cfg: &mut ClickerConfig, snap: &Snap, p: &Palette
         });
     });
 
-    ui.add_space(4.0);
     let hk = key_label(&cfg.macro_hotkey);
     let (text, fill, hover) = if snap.macro_running {
         (format!("■  {} ({hk})", t("stop_macro").to_uppercase()), theme::ALERT, theme::ALERT_HOVER)

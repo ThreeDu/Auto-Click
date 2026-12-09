@@ -1,7 +1,7 @@
 //! AUTO KEY tab: a list of keys, each held or tapped on its own interval, all started together.
 use super::auto_tab::combo;
 use super::theme::{self, bold, btn, caption, readout, Palette};
-use super::{capture_status, key_cell, key_label, num_field, right, Act, Snap};
+use super::{capture_status, card_header, status_height, key_cell, key_label, num_field, Act, Snap};
 use crate::config::{ClickerConfig, KeyEntry};
 use crate::core::CaptureTarget;
 use crate::hotkey;
@@ -9,7 +9,7 @@ use crate::i18n::t;
 
 /// (caption key, width) shared by the header and every row.
 const COLUMNS: [(&str, f32); 4] = [("key_column", 170.0), ("mode", 120.0), ("interval_ms", 110.0), ("", 26.0)];
-const LIST_HEIGHT: f32 = 286.0;
+const LIST_HEIGHT: f32 = 304.0;
 
 pub fn show(ui: &mut egui::Ui, cfg: &mut ClickerConfig, snap: &Snap, p: &Palette, acts: &mut Vec<Act>) {
     let w = ui.available_width();
@@ -17,19 +17,17 @@ pub fn show(ui: &mut egui::Ui, cfg: &mut ClickerConfig, snap: &Snap, p: &Palette
 
     theme::card(p).show(ui, |ui| {
         ui.set_width(w - 22.0);
-        ui.horizontal(|ui| {
-            ui.label(theme::title(p, t("autokey_title")));
-            right(ui, |ui| {
-                // Editing the list while it runs would not reach the running worker
-                if ui.add_enabled(!snap.autokey_running, egui::Button::new(btn(&format!("+ {}", t("add_key"))))).clicked() {
-                    k.keys.push(KeyEntry { key: String::new(), ..Default::default() });
-                }
-                ui.label(readout(format!("{}: {}", t("presses"), snap.autokey_count)));
-            });
+        card_header(ui, p, t("autokey_title"), |ui| {
+            // Editing the list while it runs would not reach the running worker; small() keeps the header height
+            if ui.add_enabled(!snap.autokey_running, egui::Button::new(btn(&format!("+ {}", t("add_key")))).small()).clicked() {
+                k.keys.push(KeyEntry { key: String::new(), ..Default::default() });
+            }
+            ui.label(readout(format!("{}: {}", t("presses"), snap.autokey_count)));
         });
 
         let [c0, c1, c2, c3] = COLUMNS.map(|c| c.1);
         let row_margin = egui::Margin { left: 6, right: 4, top: 2, bottom: 2 };
+        let list_h = LIST_HEIGHT - status_height(ui, snap, |c| matches!(c, CaptureTarget::AutoKeyKey(_)));
         let mut remove = None;
         egui::Frame::new().fill(p.base).corner_radius(theme::RADIUS_CONTROL).inner_margin(4).show(ui, |ui| {
             egui::Frame::new().inner_margin(row_margin).show(ui, |ui| {
@@ -39,10 +37,10 @@ pub fn show(ui: &mut egui::Ui, cfg: &mut ClickerConfig, snap: &Snap, p: &Palette
                     }
                 });
             });
-            egui::ScrollArea::vertical().max_height(LIST_HEIGHT).min_scrolled_height(LIST_HEIGHT).auto_shrink([false, false]).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(list_h).min_scrolled_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 if k.keys.is_empty() {
-                    ui.add_space(LIST_HEIGHT / 2.0 - 12.0);
+                    ui.add_space(list_h / 2.0 - 12.0);
                     ui.vertical_centered(|ui| ui.label(egui::RichText::new(t("no_keys")).color(p.dim)));
                 }
                 for (i, entry) in k.keys.iter_mut().enumerate() {
@@ -73,7 +71,6 @@ pub fn show(ui: &mut egui::Ui, cfg: &mut ClickerConfig, snap: &Snap, p: &Palette
         capture_status(ui, snap, |c| matches!(c, CaptureTarget::AutoKeyKey(_)));
     });
 
-    ui.add_space(4.0);
     let hk = key_label(&k.hotkey);
     let (text, fill, hover, color) = if snap.autokey_running {
         (format!("■  {} ({hk})", t("stop_autokey").to_uppercase()), theme::ALERT, theme::ALERT_HOVER, egui::Color32::WHITE)

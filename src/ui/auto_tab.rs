@@ -1,6 +1,6 @@
 //! AUTO CLICK tab: interval, click options, location, repeat & jitter, start button.
 use super::theme::{self, bold, btn, caption, mono, readout, Palette};
-use super::{key_label, num_field, right, Act, Snap};
+use super::{card_header, key_label, num_field, right, Act, Snap};
 use crate::config::{interval_ms, ClickerConfig};
 use crate::i18n::t;
 use crate::win::input::cursor_pos;
@@ -22,9 +22,8 @@ pub fn interval_card(ui: &mut egui::Ui, p: &Palette, id: &str, title: &str, [h, 
     let w = ui.available_width();
     theme::card(p).show(ui, |ui| {
         ui.set_width(w - 22.0);
-        ui.horizontal(|ui| {
-            ui.label(theme::title(p, t(title)));
-            right(ui, |ui| ui.label(readout(interval_readout(interval_ms(*h, *m, *s, *ms), rate, noun))));
+        card_header(ui, p, t(title), |ui| {
+            ui.label(readout(interval_readout(interval_ms(*h, *m, *s, *ms), rate, noun)));
         });
         // Each column: small label centered over its control, all controls on one baseline
         let column = |ui: &mut egui::Ui, width: f32, align: egui::Align, add: &mut dyn FnMut(&mut egui::Ui)| {
@@ -57,7 +56,7 @@ pub fn show(ui: &mut egui::Ui, cfg: &mut ClickerConfig, snap: &Snap, p: &Palette
 
     theme::card(p).show(ui, |ui| {
         ui.set_width(w - 22.0);
-        ui.label(theme::title(p, t("options_title")));
+        card_header(ui, p, t("options_title"), |_| {});
         ui.horizontal(|ui| {
             combo(ui, "button", &mut cfg.mouse_button, &["left", "right", "middle"], 95.0);
             combo(ui, "click_type", &mut cfg.click_type, &["single", "double", "triple", "hold_down"], 105.0);
@@ -70,10 +69,9 @@ pub fn show(ui: &mut egui::Ui, cfg: &mut ClickerConfig, snap: &Snap, p: &Palette
 
     theme::card(p).show(ui, |ui| {
         ui.set_width(w - 22.0);
-        ui.horizontal(|ui| {
-            ui.label(theme::title(p, t("location_title")));
-            let (x, y) = cursor_pos();
-            right(ui, |ui| ui.label(readout(format!("{x}, {y}"))));
+        let (x, y) = cursor_pos();
+        card_header(ui, p, t("location_title"), |ui| {
+            ui.label(readout(format!("{x}, {y}")));
         });
         ui.horizontal(|ui| {
             ui.radio_value(&mut cfg.location_mode, "cursor".to_string(), t("follow_cursor"));
@@ -95,7 +93,7 @@ pub fn show(ui: &mut egui::Ui, cfg: &mut ClickerConfig, snap: &Snap, p: &Palette
 
     theme::card(p).show(ui, |ui| {
         ui.set_width(w - 22.0);
-        ui.label(theme::title(p, &format!("{} & JITTER", t("repeat_title"))));
+        card_header(ui, p, &format!("{} & JITTER", t("repeat_title")), |_| {});
         ui.horizontal(|ui| {
             ui.radio_value(&mut cfg.repeat_mode, "infinite".to_string(), t("until_stopped"));
             ui.add_space(12.0);
@@ -115,7 +113,6 @@ pub fn show(ui: &mut egui::Ui, cfg: &mut ClickerConfig, snap: &Snap, p: &Palette
         });
     });
 
-    ui.add_space(4.0);
     let hk = key_label(&cfg.hotkey);
     let (text, fill, hover, color) = if snap.clicking {
         (format!("■  {} ({hk})", t("stop_clicking").to_uppercase()), theme::ALERT, theme::ALERT_HOVER, egui::Color32::WHITE)

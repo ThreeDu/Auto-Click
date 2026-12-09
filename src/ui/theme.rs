@@ -29,17 +29,6 @@ pub const DARK: Palette = Palette {
     dim: hex(0x64748B),
 };
 
-pub const LIGHT: Palette = Palette {
-    base: hex(0xF3F4F6),
-    panel: hex(0xFFFFFF),
-    panel_alt: hex(0xE5E7EB),
-    hover: hex(0xD1D5DB),
-    border: hex(0xD1D5DB),
-    text: hex(0x111827),
-    muted: hex(0x4B5563),
-    dim: hex(0x6B7280),
-};
-
 pub const PRIMARY: Color32 = hex(0x10B981);
 pub const PRIMARY_TEXT: Color32 = hex(0x042F2E);
 pub const ALERT: Color32 = hex(0xEF4444);
@@ -54,13 +43,10 @@ const BORDER_FOCUS: Color32 = hex(0x3B4455);
 pub const RADIUS_PANEL: u8 = 8;
 pub const RADIUS_CONTROL: u8 = 5;
 
-pub fn palette(theme: &str) -> Palette {
-    if theme == "light" { LIGHT } else { DARK }
-}
-
-pub fn apply(ctx: &egui::Context, theme: &str) {
-    let p = palette(theme);
-    let mut v = if theme == "light" { egui::Visuals::light() } else { egui::Visuals::dark() };
+/// The app has a single (dark) theme.
+pub fn apply(ctx: &egui::Context) {
+    let p = DARK;
+    let mut v = egui::Visuals::dark();
     v.panel_fill = p.base;
     v.window_fill = p.panel;
     v.window_stroke = Stroke::new(1.0_f32, p.border);
@@ -95,7 +81,7 @@ pub fn apply(ctx: &egui::Context, theme: &str) {
     v.menu_corner_radius = CornerRadius::same(RADIUS_CONTROL);
     ctx.set_visuals(v);
     ctx.style_mut(|s| {
-        s.spacing.item_spacing = egui::vec2(6.0, 7.0);
+        s.spacing.item_spacing = egui::vec2(6.0, 8.0); // 8 px rhythm between cards and rows
         s.spacing.button_padding = egui::vec2(10.0, 4.0);
         s.spacing.interact_size.y = 26.0;
         s.spacing.icon_width = 16.0;
@@ -146,7 +132,7 @@ pub fn card(p: &Palette) -> Frame {
         .fill(p.panel)
         .stroke(Stroke::new(1.0_f32, p.border))
         .corner_radius(CornerRadius::same(RADIUS_PANEL))
-        .inner_margin(Margin::symmetric(12, 10))
+        .inner_margin(Margin::symmetric(12, 8))
 }
 
 // Type scale. Use these instead of ad-hoc sizes so every screen reads the same:

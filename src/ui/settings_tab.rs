@@ -1,8 +1,8 @@
-//! SETTINGS tab: language, theme, hotkey binding.
+//! SETTINGS tab: language, hotkey binding.
 use super::theme::{self, btn, Palette};
-use super::{capture_status, key_binding, right, Act, Snap};
+use super::{capture_status, card_header, key_binding, right, Act, Snap};
 use crate::config::ClickerConfig;
-use crate::core::{CaptureTarget, StatusKind};
+use crate::core::CaptureTarget;
 use crate::i18n::{t, LANGUAGES};
 
 pub fn show(ui: &mut egui::Ui, cfg: &mut ClickerConfig, snap: &Snap, p: &Palette, acts: &mut Vec<Act>) {
@@ -10,7 +10,7 @@ pub fn show(ui: &mut egui::Ui, cfg: &mut ClickerConfig, snap: &Snap, p: &Palette
 
     theme::card(p).show(ui, |ui| {
         ui.set_width(w - 22.0);
-        ui.label(theme::title(p, t("preferences")));
+        card_header(ui, p, t("preferences"), |_| {});
         ui.horizontal(|ui| {
             theme::cell(ui, 120.0, egui::Align::Min, |ui| ui.label(t("language")));
             let current = LANGUAGES.iter().find(|(c, _)| *c == cfg.language).map(|l| l.1).unwrap_or("English");
@@ -20,15 +20,11 @@ pub fn show(ui: &mut egui::Ui, cfg: &mut ClickerConfig, snap: &Snap, p: &Palette
                 }
             });
         });
-        ui.horizontal(|ui| {
-            theme::cell(ui, 120.0, egui::Align::Min, |ui| ui.label(t("theme")));
-            super::auto_tab::combo(ui, "theme", &mut cfg.theme, &["dark", "light"], 140.0);
-        });
     });
 
     theme::card(p).show(ui, |ui| {
         ui.set_width(w - 22.0);
-        ui.label(theme::title(p, t("hotkeys")));
+        card_header(ui, p, t("hotkeys"), |_| {});
         for (label, value, target) in [
             (t("click_key"), cfg.hotkey.clone(), CaptureTarget::Click),
             (t("macro_key"), cfg.macro_hotkey.clone(), CaptureTarget::Macro),
@@ -46,7 +42,6 @@ pub fn show(ui: &mut egui::Ui, cfg: &mut ClickerConfig, snap: &Snap, p: &Palette
                     cfg.hotkey = "f6".into();
                     cfg.macro_hotkey = "f7".into();
                     cfg.auto_key.hotkey = "f8".into();
-                    acts.push(Act::Status(t("hotkeys_reset_success").into(), StatusKind::Ok));
                 }
             });
         });

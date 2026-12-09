@@ -31,7 +31,7 @@ fn main() {
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("AutoClicker")
-        .with_inner_size([500.0, 620.0])
+        .with_inner_size([500.0, 595.0])
         .with_resizable(false)
         .with_maximize_button(false);
     if let Some((rgba, width, height)) = tray::icon_rgba(256) {

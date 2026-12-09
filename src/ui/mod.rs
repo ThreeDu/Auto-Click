@@ -6,7 +6,7 @@ mod settings_tab;
 pub mod theme;
 
 use crate::config::ClickerConfig;
-use crate::core::{CaptureTarget, Core, StatusKind};
+use crate::core::{CaptureTarget, Core};
 use crate::hotkey;
 use crate::i18n::{self, t};
 use crate::tray::Tray;
@@ -28,7 +28,7 @@ pub struct Snap {
     pub picking: bool,
     pub capture: Option<CaptureTarget>,
     pub last_capture: Option<CaptureTarget>,
-    pub status: Option<(String, StatusKind)>,
+    pub status: Option<String>,
     pub hud_visible: bool,
     pub autokey_running: bool,
     pub autokey_count: u64,
@@ -66,7 +66,6 @@ pub enum Act {
     RealDelay(bool),
     Pick,
     Capture(CaptureTarget),
-    Status(String, StatusKind),
     ToggleHud,
     ToTray,
     LoadProfile(String),
@@ -96,13 +95,14 @@ pub struct App {
     profile: String,
     dialog: Option<Dialog>,
     tray: Option<Tray>,
-    applied: Option<(String, String, bool)>, // theme, language, always_on_top
+    applied: Option<(String, bool)>, // language, always_on_top
     hidden_for_pick: bool,
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext, core: Arc<Core>) -> Self {
         theme::install_fonts(&cc.egui_ctx);
+        theme::apply(&cc.egui_ctx);
         let hwnd = raw_hwnd(cc).unwrap_or(0);
         core.attach(cc.egui_ctx.clone(), hwnd);
         let tray = Tray::new(core.clone());
@@ -130,23 +130,20 @@ impl App {
         }
     }
 
-    /// Theme, language and always-on-top follow the config; apply only when they change.
+    /// Language and always-on-top follow the config; apply only when they change.
     fn sync_settings(&mut self, ctx: &egui::Context, cfg: &ClickerConfig) {
-        let now = (cfg.theme.clone(), cfg.language.clone(), cfg.always_on_top);
+        let now = (cfg.language.clone(), cfg.always_on_top);
         if self.applied.as_ref() == Some(&now) {
             return;
         }
         let old = self.applied.replace(now);
-        if old.as_ref().map(|o| &o.0) != Some(&cfg.theme) {
-            theme::apply(ctx, &cfg.theme);
-        }
-        if old.as_ref().map(|o| &o.1) != Some(&cfg.language) {
+        if old.as_ref().map(|o| &o.0) != Some(&cfg.language) {
             i18n::set_language(&cfg.language);
             if let Some(tray) = &self.tray {
                 tray.update_texts();
             }
         }
-        if old.as_ref().map(|o| o.2) != Some(cfg.always_on_top) {
+        if old.as_ref().map(|o| o.1) != Some(cfg.always_on_top) {
             let level = if cfg.always_on_top { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal };
             ctx.send_viewport_cmd(ViewportCommand::WindowLevel(level));
         }
@@ -162,19 +159,13 @@ impl App {
             Act::RealDelay(on) => core.lock_state().real_delay = on,
             Act::Pick => core.start_pick(),
             Act::Capture(target) => core.start_capture(target),
-            Act::Status(msg, kind) => {
-                // Only Settings posts plain statuses; show them there
-                core.lock_state().last_capture = Some(CaptureTarget::Click);
-                core.set_status(msg, kind);
-            }
             Act::ToggleHud => core.toggle_hud(),
             Act::ToTray => core.hide_window(),
             Act::LoadProfile(name) => {
                 let mut loaded = core.profiles.load(&name);
                 let mut cfg = core.lock_cfg();
-                // Keep the UI language and theme; the profile's always-on-top does apply
+                // Keep the UI language; the profile's always-on-top does apply
                 loaded.language = cfg.language.clone();
-                loaded.theme = cfg.theme.clone();
                 *cfg = loaded;
                 self.profile = name;
             }
@@ -267,16 +258,15 @@ impl eframe::App for App {
             let core = self.core.clone();
             let mut cfg = core.lock_cfg();
             self.sync_settings(ctx, &cfg);
-            let p = theme::palette(&cfg.theme);
-            egui::TopBottomPanel::top("status").frame(egui::Frame::new().fill(p.base).inner_margin(egui::Margin { left: 8, right: 8, top: 8, bottom: 2 })).show_separator_line(false).show(ctx, |ui| {
+            let p = theme::DARK;
+            egui::TopBottomPanel::top("status").frame(egui::Frame::new().fill(p.base).inner_margin(egui::Margin { left: 8, right: 8, top: 8, bottom: 0 })).show_separator_line(false).show(ctx, |ui| {
                 bars::status(ui, &cfg, &snap, &p);
             });
-            egui::TopBottomPanel::bottom("dock").frame(egui::Frame::new().fill(p.base).inner_margin(egui::Margin { left: 8, right: 8, top: 2, bottom: 8 })).show_separator_line(false).show(ctx, |ui| {
+            egui::TopBottomPanel::bottom("dock").frame(egui::Frame::new().fill(p.base).inner_margin(egui::Margin { left: 8, right: 8, top: 0, bottom: 8 })).show_separator_line(false).show(ctx, |ui| {
                 bars::dock(ui, &mut cfg, &snap, &p, &self.profiles, &self.profile, &mut acts);
             });
-            egui::CentralPanel::default().frame(egui::Frame::new().fill(p.base).inner_margin(egui::Margin::symmetric(8, 4))).show(ctx, |ui| {
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(p.base).inner_margin(egui::Margin::symmetric(8, 8))).show(ctx, |ui| {
                 self.tabs(ui, &p);
-                ui.add_space(4.0);
                 match self.tab {
                     Tab::Auto => auto_tab::show(ui, &mut cfg, &snap, &p, &mut acts),
                     Tab::AutoKey => autokey_tab::show(ui, &mut cfg, &snap, &p, &mut acts),
@@ -372,6 +362,17 @@ pub fn num_field(ui: &mut egui::Ui, id: impl Hash, value: &mut i64, width: f32, 
     }
     ui.data_mut(|d| d.insert_temp(id, text));
     changed
+}
+
+/// Card title row at a fixed height, so every card's content starts at the same offset whether
+/// or not the header carries something on the right (a readout or a small button).
+pub fn card_header(ui: &mut egui::Ui, p: &Palette, title: &str, add_right: impl FnOnce(&mut egui::Ui)) {
+    let size = egui::vec2(ui.available_width(), 18.0);
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_size(size);
+        ui.label(theme::title(p, title));
+        right(ui, add_right);
+    });
 }
 
 /// Right-aligned helper: lays out `add` from the right edge on the same row.
@@ -483,18 +484,25 @@ pub fn key_binding(ui: &mut egui::Ui, p: &Palette, snap: &Snap, value: &str, tar
     }
 }
 
-/// The capture status line, drawn only in the card whose capture produced it.
+/// Red line explaining why a key capture was refused, drawn only in the card that started it.
 pub fn capture_status(ui: &mut egui::Ui, snap: &Snap, owns: impl Fn(CaptureTarget) -> bool) {
-    let Some((msg, kind)) = &snap.status else { return };
-    if !snap.last_capture.is_some_and(owns) {
-        return;
+    if let Some(msg) = owned_status(snap, owns) {
+        ui.label(egui::RichText::new(msg).color(theme::ALERT));
     }
-    let color = match kind {
-        StatusKind::Ok => theme::PRIMARY,
-        StatusKind::Error => theme::ALERT,
-        StatusKind::Info => theme::AMBER,
-    };
-    ui.label(egui::RichText::new(msg).color(color));
+}
+
+fn owned_status(snap: &Snap, owns: impl Fn(CaptureTarget) -> bool) -> Option<&String> {
+    snap.status.as_ref().filter(|_| snap.last_capture.is_some_and(owns))
+}
+
+/// Height `capture_status` will take (0 when it draws nothing). Fixed-height lists subtract it
+/// so the status line never pushes the Start/Run button under the bottom dock.
+pub fn status_height(ui: &egui::Ui, snap: &Snap, owns: impl Fn(CaptureTarget) -> bool) -> f32 {
+    if owned_status(snap, owns).is_some() {
+        ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y
+    } else {
+        0.0
+    }
 }
 
 /// Compact key button for list rows (macro steps, Auto Key entries): shows the key, "SET KEY"
