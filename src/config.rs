@@ -8,16 +8,87 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MacroStep {
-    pub action: String, // click_left | click_right | click_middle | move | wait
+    pub action: String, // click_left | click_right | click_middle | move | wait | key
     pub x: i64,
     pub y: i64,
     pub delay_ms: i64,
+    /// Hotkey-format key or combo for the "key" action ("e", "ctrl+c"); omitted from JSON when empty.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub key: String,
 }
 
 impl Default for MacroStep {
     fn default() -> Self {
-        Self { action: "click_left".into(), x: 0, y: 0, delay_ms: 100 }
+        Self { action: "click_left".into(), x: 0, y: 0, delay_ms: 100, key: String::new() }
     }
+}
+
+/// One Auto Key entry: a key or combo that is either held the whole time or tapped on its own interval.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KeyEntry {
+    pub key: String, // hotkey format: "space", "e", "ctrl+c"
+    pub hold: bool,
+    pub interval_ms: i64, // tap period; ignored when held
+}
+
+impl Default for KeyEntry {
+    fn default() -> Self {
+        Self { key: "space".into(), hold: false, interval_ms: 100 }
+    }
+}
+
+/// Auto Key settings, kept as one nested object so old profiles simply get the defaults.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, from = "AutoKeyFile")]
+pub struct AutoKey {
+    pub hotkey: String, // starts/stops every entry together
+    pub keys: Vec<KeyEntry>,
+}
+
+impl Default for AutoKey {
+    fn default() -> Self {
+        Self { hotkey: "f8".into(), keys: vec![KeyEntry::default()] }
+    }
+}
+
+/// What can be on disk: the list format, or the earlier single-key format (key / hold /
+/// interval_*), which becomes the list's only entry instead of being dropped.
+#[derive(Deserialize)]
+#[serde(default)]
+struct AutoKeyFile {
+    hotkey: String,
+    keys: Option<Vec<KeyEntry>>,
+    key: Option<String>,
+    hold: bool,
+    interval_hours: i64,
+    interval_minutes: i64,
+    interval_seconds: i64,
+    interval_ms: i64,
+}
+
+impl Default for AutoKeyFile {
+    fn default() -> Self {
+        Self { hotkey: "f8".into(), keys: None, key: None, hold: false, interval_hours: 0, interval_minutes: 0, interval_seconds: 0, interval_ms: 100 }
+    }
+}
+
+impl From<AutoKeyFile> for AutoKey {
+    fn from(f: AutoKeyFile) -> Self {
+        let keys = match (f.keys, f.key) {
+            (Some(keys), _) => keys,
+            (None, Some(key)) => {
+                let interval_ms = interval_ms(f.interval_hours, f.interval_minutes, f.interval_seconds, f.interval_ms);
+                vec![KeyEntry { key, hold: f.hold, interval_ms }]
+            }
+            (None, None) => AutoKey::default().keys,
+        };
+        Self { hotkey: f.hotkey, keys }
+    }
+}
+
+pub fn interval_ms(h: i64, m: i64, s: i64, ms: i64) -> i64 {
+    h * 3_600_000 + m * 60_000 + s * 1000 + ms
 }
 
 /// Field names, order and defaults mirror `config.py`. Missing keys take defaults and unknown keys
@@ -49,6 +120,7 @@ pub struct ClickerConfig {
     pub macro_repeat_mode: String,
     pub macro_repeat_count: i64,
     pub restore_cursor: bool,
+    pub auto_key: AutoKey,
 }
 
 impl Default for ClickerConfig {
@@ -78,13 +150,14 @@ impl Default for ClickerConfig {
             macro_repeat_mode: "count".into(),
             macro_repeat_count: 1,
             restore_cursor: false,
+            auto_key: AutoKey::default(),
         }
     }
 }
 
 impl ClickerConfig {
     pub fn total_interval_ms(&self) -> i64 {
-        self.interval_hours * 3_600_000 + self.interval_minutes * 60_000 + self.interval_seconds * 1000 + self.interval_ms
+        interval_ms(self.interval_hours, self.interval_minutes, self.interval_seconds, self.interval_ms)
     }
 
     /// Missing or unreadable file gives defaults, like `ClickerConfig.load_from_file`.
@@ -220,7 +293,15 @@ mod tests {
         assert_eq!(c.interval_ms, 5);
         assert_eq!(c.hotkey, "<f6>");
         assert_eq!(c.macro_hotkey, "f7");
-        assert_eq!(c.macro_steps[0], MacroStep { action: "move".into(), x: -20, y: 2, delay_ms: 100 });
+        assert_eq!(c.macro_steps[0], MacroStep { action: "move".into(), x: -20, y: 2, delay_ms: 100, key: String::new() });
+        assert_eq!(c.auto_key, AutoKey::default());
+        // Single-key Auto Key from the previous build becomes the first list entry
+        let old: ClickerConfig = serde_json::from_str(r#"{"auto_key": {"key": "e", "hotkey": "f9", "hold": true, "interval_seconds": 1, "interval_ms": 5}}"#).unwrap();
+        assert_eq!(old.auto_key, AutoKey { hotkey: "f9".into(), keys: vec![KeyEntry { key: "e".into(), hold: true, interval_ms: 1005 }] });
+        let new: ClickerConfig = serde_json::from_str(r#"{"auto_key": {"keys": [{"key": "a", "hold": true}, {"key": "space", "interval_ms": 500}]}}"#).unwrap();
+        assert_eq!(new.auto_key.keys.len(), 2);
+        assert_eq!(serde_json::from_value::<ClickerConfig>(serde_json::to_value(&new).unwrap()).unwrap(), new);
+        assert!(!serde_json::to_string(&c.macro_steps[0]).unwrap().contains("key"));
         let n: ClickerConfig = serde_json::from_str(r#"{"language": "Tiếng"}"#).unwrap();
         assert_eq!(n.language, "Tiếng");
     }
@@ -236,7 +317,7 @@ mod tests {
                 let raw: serde_json::Value = serde_json::from_str(&text).unwrap();
                 let cfg: ClickerConfig = serde_json::from_str(&text).unwrap();
                 let back = serde_json::to_value(&cfg).unwrap();
-                for (k, v) in raw.as_object().unwrap() {
+                for (k, v) in raw.as_object().unwrap().iter().filter(|(k, _)| *k != "auto_key") {
                     assert_eq!(back.get(k), Some(v), "{}: field {k}", path.display());
                 }
             }
@@ -247,7 +328,7 @@ mod tests {
     fn save_load_round_trip_leaves_no_tmp() {
         let d = tmpdir("rt");
         let p = d.join("p.json");
-        let c = ClickerConfig { interval_ms: 7, macro_steps: vec![MacroStep { action: "move".into(), x: 1, y: 2, delay_ms: 3 }], ..Default::default() };
+        let c = ClickerConfig { interval_ms: 7, macro_steps: vec![MacroStep { action: "key".into(), delay_ms: 3, key: "ctrl+c".into(), ..Default::default() }], ..Default::default() };
         c.save(&p).unwrap();
         assert_eq!(ClickerConfig::load(&p), c);
         assert_eq!(fs::read_dir(&d).unwrap().count(), 1);

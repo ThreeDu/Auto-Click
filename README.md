@@ -7,6 +7,7 @@ Phần mềm Auto Click và Macro.
 ## 🌟 Tính năng chính
 
 - **Auto Click**: Tốc độ từ 1ms đến nhiều giờ (lên đến 1000+ CPS), có sẵn các mức chọn nhanh (`10`, `50`, `100`, `MAX`).
+- **Auto Key**: Chạy nhiều phím cùng lúc, mỗi phím **giữ** hoặc **nhấn** theo chu kỳ riêng (vd. giữ `A` trong khi nhấn `Space` mỗi 500 ms). Hỗ trợ tổ hợp phím như `ctrl+c`. Phím tắt mặc định `F8`.
 - **Macro đa điểm**: Tự động ghi lại thao tác chuột (Record) hoặc thêm từng bước tọa độ mong muốn.
 - **Giữ nguyên chuột (Restore Cursor)**: Tự động đưa con trỏ chuột về lại vị trí cũ sau khi click, giúp bạn thoải mái làm việc khác.
 - **Chọn tọa độ thông minh**: Nhấp chuột trực tiếp vào điểm bất kỳ trên màn hình để lấy tọa độ.
@@ -20,6 +21,7 @@ Phần mềm Auto Click và Macro.
 | :---: | :--- |
 | **`F6`** | Bật / Tắt Auto Click |
 | **`F7`** | Bật / Tắt chạy Macro |
+| **`F8`** | Bật / Tắt Auto Key |
 
 ---
 
@@ -40,3 +42,5 @@ File exe nằm ở `target/release/autoclicker.exe`; copy ra thư mục gốc v�
 ```bash
 cargo test
 ```
+
+> **Lưu ý khi dùng Auto Key:** nếu đang bật bộ gõ tiếng Việt (Unikey/EVKey, kiểu Telex), các phím như `w a e o d s f r x j z` có thể bị bộ gõ đổi thành chữ có dấu. Hãy chuyển bộ gõ sang chế độ tiếng Anh khi chơi game.

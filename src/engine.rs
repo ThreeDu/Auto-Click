@@ -1,7 +1,8 @@
 //! Click and macro worker threads. Timings are copied from core/clicker_engine.py and
 //! core/macro_engine.py; change them only with a real-hardware test.
-use crate::config::{ClickerConfig, MacroStep};
-use crate::win::input::{cursor_pos, move_cursor, send_button, send_click};
+use crate::config::{AutoKey, ClickerConfig, MacroStep};
+use crate::hotkey;
+use crate::win::input::{cursor_pos, move_cursor, send_button, send_click, send_key, send_keys};
 use crate::win::timer::{precise_sleep, TimerResolution};
 use rand::Rng;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -104,6 +105,13 @@ impl Clicker {
     }
 }
 
+/// How long each auto-click keeps the button down. Games that read mouse state once per frame
+/// missed ~90% of 2 ms presses at 60 fps (measured), so hold up to ~2 frames, but never more
+/// than 40% of the interval so high CPS still has a release between clicks.
+fn click_hold_ms(interval_ms: f64) -> u64 {
+    (interval_ms * 0.4).clamp(1.0, 30.0) as u64
+}
+
 fn click_loop(s: &ClickSettings, stop: &AtomicBool, count: &AtomicU64) {
     if s.click_type == "hold_down" {
         // Keep the button pressed until stopped, so the user can drag windows/files
@@ -136,7 +144,7 @@ fn click_loop(s: &ClickSettings, stop: &AtomicBool, count: &AtomicU64) {
             move_cursor(x, y);
             precise_sleep(Duration::from_millis(2), stop);
         }
-        send_click(&s.button, clicks, 2);
+        send_click(&s.button, clicks, click_hold_ms(s.interval_ms));
         if s.restore_cursor && moved {
             precise_sleep(Duration::from_millis(5), stop);
             move_cursor(ox, oy);
@@ -148,20 +156,131 @@ fn click_loop(s: &ClickSettings, stop: &AtomicBool, count: &AtomicU64) {
         if stop.load(Ordering::Relaxed) {
             break;
         }
-        // Drift-compensated schedule; when behind, restart from now instead of bursting to catch up
         let mut ms = s.interval_ms;
         if s.jitter && s.jitter_pct > 0.0 {
             let v = ms * s.jitter_pct;
             ms = rng.gen_range((ms - v)..=(ms + v));
         }
-        next += Duration::from_secs_f64(ms.max(1.0) / 1000.0);
-        let now = Instant::now();
-        if next > now {
-            precise_sleep(next - now, stop);
-        } else {
-            next = now;
-        }
+        wait_next(&mut next, ms, stop);
     }
+}
+
+/// Drift-compensated schedule; when behind, restart from now instead of bursting to catch up.
+fn wait_next(next: &mut Instant, ms: f64, stop: &AtomicBool) {
+    *next += Duration::from_secs_f64(ms.max(1.0) / 1000.0);
+    let now = Instant::now();
+    if *next > now {
+        precise_sleep(*next - now, stop);
+    } else {
+        *next = now;
+    }
+}
+
+/// One parsed Auto Key entry.
+#[derive(Clone, Debug)]
+pub struct KeyJob {
+    pub keys: Vec<u32>,
+    pub hold: bool,
+    pub interval_ms: f64,
+}
+
+#[derive(Clone, Debug)]
+pub struct KeySettings {
+    pub jobs: Vec<KeyJob>,
+}
+
+impl KeySettings {
+    /// Entries whose key doesn't parse (e.g. not set yet) are skipped; None if none is usable.
+    pub fn from_config(k: &AutoKey) -> Option<Self> {
+        let jobs: Vec<KeyJob> = k
+            .keys
+            .iter()
+            .filter_map(|e| Some(KeyJob { keys: hotkey::parse(&e.key)?, hold: e.hold, interval_ms: e.interval_ms.max(1) as f64 }))
+            .collect();
+        (!jobs.is_empty()).then_some(Self { jobs })
+    }
+}
+
+/// Auto Key worker: taps (or holds) a key or combo on the same schedule rules as the clicker.
+#[derive(Default)]
+pub struct KeyPresser {
+    worker: Worker,
+    pub count: Arc<AtomicU64>,
+}
+
+impl KeyPresser {
+    pub fn is_running(&self) -> bool {
+        self.worker.is_running()
+    }
+
+    pub fn stop(&mut self) {
+        self.worker.stop();
+    }
+
+    pub fn start(&mut self, s: KeySettings, on_stopped: Notify) {
+        if self.is_running() {
+            return;
+        }
+        self.count.store(0, Ordering::SeqCst);
+        let count = self.count.clone();
+        self.worker.start(move |stop| key_loop(&s, stop, &count), on_stopped);
+    }
+}
+
+/// Drives every entry on one thread: held keys go down at start and up at stop; each tapped key
+/// keeps its own down/up schedule, so one key's press never delays another's.
+fn key_loop(s: &KeySettings, stop: &AtomicBool, count: &AtomicU64) {
+    struct Tap<'a> {
+        keys: &'a [u32],
+        interval: Duration,
+        hold: Duration,
+        next_down: Instant,
+        up_at: Option<Instant>,
+    }
+    let held: Vec<&[u32]> = s.jobs.iter().filter(|j| j.hold).map(|j| j.keys.as_slice()).collect();
+    held.iter().flat_map(|k| k.iter()).for_each(|vk| send_key(*vk, true));
+    let start = Instant::now();
+    let mut taps: Vec<Tap> = s
+        .jobs
+        .iter()
+        .filter(|j| !j.hold)
+        .map(|j| Tap {
+            keys: &j.keys,
+            interval: Duration::from_secs_f64(j.interval_ms / 1000.0),
+            // Same hold rule as clicks: frame-polling games need the key down for a frame or two
+            hold: Duration::from_millis(click_hold_ms(j.interval_ms)),
+            next_down: start,
+            up_at: None,
+        })
+        .collect();
+    while !stop.load(Ordering::Relaxed) {
+        let now = Instant::now();
+        for t in taps.iter_mut() {
+            match t.up_at {
+                Some(up) if now >= up => {
+                    t.keys.iter().rev().for_each(|vk| send_key(*vk, false));
+                    t.up_at = None;
+                }
+                None if now >= t.next_down => {
+                    t.keys.iter().for_each(|vk| send_key(*vk, true));
+                    t.up_at = Some(now + t.hold);
+                    count.fetch_add(1, Ordering::SeqCst);
+                    // Drift-compensated; when behind, restart from now instead of bursting
+                    t.next_down += t.interval;
+                    if t.next_down <= now {
+                        t.next_down = now + t.interval;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let wake = taps.iter().map(|t| t.up_at.unwrap_or(t.next_down)).min().unwrap_or(now + Duration::from_millis(50));
+        precise_sleep(wake.saturating_duration_since(Instant::now()).min(Duration::from_millis(50)), stop);
+    }
+    for t in taps.iter().filter(|t| t.up_at.is_some()) {
+        t.keys.iter().rev().for_each(|vk| send_key(*vk, false));
+    }
+    held.iter().rev().flat_map(|k| k.iter().rev()).for_each(|vk| send_key(*vk, false));
 }
 
 #[derive(Default)]
@@ -217,6 +336,11 @@ fn macro_loop(steps: &[MacroStep], repeat: u64, restore: bool, stop: &AtomicBool
                         move_cursor(ox, oy);
                     }
                 }
+                "key" => {
+                    if let Some(keys) = hotkey::parse(&step.key) {
+                        send_keys(&keys, 20);
+                    }
+                }
                 _ => {} // wait, or move while restoring the cursor
             }
             if i + 1 == steps.len() {
@@ -227,5 +351,19 @@ fn macro_loop(steps: &[MacroStep], repeat: u64, restore: bool, stop: &AtomicBool
         if repeat > 0 && iterations >= repeat {
             break;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::click_hold_ms;
+
+    #[test]
+    fn hold_covers_frames_but_leaves_a_release() {
+        assert_eq!(click_hold_ms(100.0), 30); // ~2 frames at 60 fps
+        assert_eq!(click_hold_ms(50.0), 20);
+        assert_eq!(click_hold_ms(10.0), 4); // 100 CPS still releases between clicks
+        assert_eq!(click_hold_ms(1.0), 1);
+        assert_eq!(click_hold_ms(3_600_000.0), 30);
     }
 }

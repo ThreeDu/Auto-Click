@@ -4,7 +4,7 @@ pub mod timer;
 
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowRect, IsIconic, IsWindowVisible, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_NOTOPMOST,
+    GetForegroundWindow, GetWindowRect, IsIconic, IsWindowVisible, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_NOTOPMOST,
     HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_RESTORE, SW_SHOW,
 };
 
@@ -34,6 +34,10 @@ pub fn show_window(raw: isize, keep_topmost: bool) {
         }
         let _ = SetForegroundWindow(h);
     }
+}
+
+pub fn is_foreground(raw: isize) -> bool {
+    unsafe { GetForegroundWindow() == hwnd(raw) }
 }
 
 /// Outer window rectangle (title bar included), physical pixels.

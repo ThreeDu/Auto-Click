@@ -19,7 +19,7 @@ pub fn icon_rgba(size: u32) -> Option<(Vec<u8>, u32, u32)> {
 
 impl Tray {
     pub fn new(core: Arc<Core>) -> Option<Self> {
-        let keys = [("show", "show_hide"), ("click", "tray_toggle_click"), ("macro", "tray_toggle_macro"), ("hud", "mini_hud"), ("exit", "exit")];
+        let keys = [("show", "show_hide"), ("click", "tray_toggle_click"), ("macro", "tray_toggle_macro"), ("autokey", "tray_toggle_autokey"), ("hud", "mini_hud"), ("exit", "exit")];
         let items: Vec<(MenuItem, &'static str)> = keys.iter().map(|(id, key)| (MenuItem::with_id(*id, t(key), true, None), *key)).collect();
         let menu = Menu::new();
         for (i, (item, _)) in items.iter().enumerate() {
@@ -43,6 +43,7 @@ impl Tray {
             "show" => c.toggle_window(),
             "click" => c.toggle_click(),
             "macro" => c.toggle_macro(),
+            "autokey" => c.toggle_autokey(),
             "hud" => c.toggle_hud(),
             "exit" => {
                 c.shutdown();

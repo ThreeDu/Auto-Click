@@ -1,11 +1,12 @@
 //! MACRO tab: step list, recording, loop options, run button.
 use super::auto_tab::combo;
 use super::theme::{self, bold, btn, caption, readout, Palette};
-use super::{key_label, num_field, right, Act, Snap};
+use super::{capture_status, key_cell, key_label, num_field, right, Act, Snap};
+use crate::core::CaptureTarget;
 use crate::config::{ClickerConfig, MacroStep};
 use crate::i18n::t;
 
-const ACTIONS: [&str; 5] = ["click_left", "click_right", "click_middle", "move", "wait"];
+const ACTIONS: [&str; 6] = ["click_left", "click_right", "click_middle", "move", "wait", "key"];
 /// (i18n key or literal, width) shared by the header and every row so they line up.
 const COLUMNS: [(&str, f32); 6] = [("#", 24.0), ("action", 132.0), ("X", 70.0), ("Y", 70.0), ("delay", 84.0), ("", 26.0)];
 const ROW_MARGIN: egui::Margin = egui::Margin { left: 6, right: 4, top: 2, bottom: 2 };
@@ -71,15 +72,22 @@ pub fn show(ui: &mut egui::Ui, cfg: &mut ClickerConfig, snap: &Snap, p: &Palette
                             let left = egui::Align::Min;
                             theme::cell(ui, c0, left, |ui| ui.label(caption(p, &format!("{:02}", i + 1))));
                             theme::cell(ui, c1, left, |ui| combo(ui, &format!("action{i}"), &mut step.action, &ACTIONS, c1 - 12.0));
-                            let wait = step.action == "wait";
-                            theme::cell(ui, c2, left, |ui| num_field(ui, ("sx", i), &mut step.x, c2, !wait, true, 0));
-                            theme::cell(ui, c3, left, |ui| num_field(ui, ("sy", i), &mut step.y, c3, !wait, true, 0));
+                            if step.action == "key" {
+                                // The key takes the X + Y columns: a button that captures it
+                                let width = c2 + c3 + ui.spacing().item_spacing.x;
+                                theme::cell(ui, width, left, |ui| key_cell(ui, p, snap, &step.key, CaptureTarget::MacroStep(i), width, acts));
+                            } else {
+                                let no_xy = step.action == "wait";
+                                theme::cell(ui, c2, left, |ui| num_field(ui, ("sx", i), &mut step.x, c2, !no_xy, true, 0));
+                                theme::cell(ui, c3, left, |ui| num_field(ui, ("sy", i), &mut step.y, c3, !no_xy, true, 0));
+                            }
                             theme::cell(ui, c4, left, |ui| num_field(ui, ("sd", i), &mut step.delay_ms, c4, true, false, 100));
-                            if wait {
+                            if matches!(step.action.as_str(), "wait" | "key") {
                                 (step.x, step.y) = (0, 0);
                             }
                             let del = egui::Button::new(bold("×", 15.0).color(theme::ALERT)).fill(egui::Color32::TRANSPARENT).stroke(egui::Stroke::NONE).min_size(egui::vec2(c5, 24.0));
-                            if ui.add(del).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            // Deleting during a key capture would shift the step the key is meant for
+                            if ui.add_enabled(snap.capture.is_none(), del).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                                 remove = Some(i);
                             }
                         });
@@ -90,6 +98,7 @@ pub fn show(ui: &mut egui::Ui, cfg: &mut ClickerConfig, snap: &Snap, p: &Palette
         if let Some(i) = remove {
             cfg.macro_steps.remove(i);
         }
+        capture_status(ui, snap, |c| matches!(c, CaptureTarget::MacroStep(_)));
     });
 
     theme::card(p).show(ui, |ui| {

@@ -48,6 +48,7 @@ pub const CYAN: Color32 = hex(0x0EA5E9);
 pub const PRIMARY_HOVER: Color32 = hex(0x059669);
 pub const ALERT_HOVER: Color32 = hex(0xDC2626);
 pub const CYAN_HOVER: Color32 = hex(0x0284C7);
+pub const AMBER_HOVER: Color32 = hex(0xD97706);
 const BORDER_FOCUS: Color32 = hex(0x3B4455);
 
 pub const RADIUS_PANEL: u8 = 8;

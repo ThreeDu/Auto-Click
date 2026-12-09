@@ -1,8 +1,9 @@
-//! Mouse output via SendInput / SetCursorPos (port of core/win32_input.py).
+//! Mouse and keyboard output via SendInput / SetCursorPos.
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN,
+    MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
+    KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MAPVK_VK_TO_VSC_EX, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN,
     MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEINPUT, MOUSE_EVENT_FLAGS,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, SetCursorPos};
@@ -29,9 +30,12 @@ fn send(inputs: &[INPUT]) {
     unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) };
 }
 
-/// Busy-wait for short holds (1-20 ms), where sleep is too coarse.
+/// Hold timing: sleep through most of it, busy-wait the last 2 ms where sleep is too coarse.
 fn spin(d: Duration) {
     let end = Instant::now() + d;
+    if d > Duration::from_millis(3) {
+        std::thread::sleep(d - Duration::from_millis(2));
+    }
     while Instant::now() < end {
         std::hint::spin_loop();
     }
@@ -52,6 +56,34 @@ pub fn send_click(button: &str, clicks: u32, hold_ms: u64) {
             std::thread::sleep(Duration::from_millis(20));
         }
     }
+}
+
+/// Press or release one key. Sent as a scan code (with the extended flag when needed) because many
+/// games read the physical key and ignore virtual-key-only input; keys without a scan code
+/// (some media keys) fall back to the virtual key.
+pub fn send_key(vk: u32, down: bool) {
+    let scan = unsafe { MapVirtualKeyW(vk, MAPVK_VK_TO_VSC_EX) };
+    let mut ki = KEYBDINPUT { dwExtraInfo: OUR_INPUT, ..Default::default() };
+    if scan == 0 {
+        ki.wVk = windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY(vk as u16);
+    } else {
+        ki.wScan = (scan & 0xFF) as u16;
+        ki.dwFlags = KEYEVENTF_SCANCODE;
+        if scan & 0xFF00 == 0xE000 {
+            ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
+        }
+    }
+    if !down {
+        ki.dwFlags |= KEYEVENTF_KEYUP;
+    }
+    send(&[INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki } }]);
+}
+
+/// Taps a key or combo: keys go down in order and come up in reverse (ctrl+c = ctrl, c, c up, ctrl up).
+pub fn send_keys(vks: &[u32], hold_ms: u64) {
+    vks.iter().for_each(|vk| send_key(*vk, true));
+    spin(Duration::from_millis(hold_ms));
+    vks.iter().rev().for_each(|vk| send_key(*vk, false));
 }
 
 /// Press or release only, for hold-to-drag.

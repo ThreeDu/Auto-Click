@@ -1,6 +1,6 @@
 //! SETTINGS tab: language, theme, hotkey binding.
-use super::theme::{self, btn, data, Palette};
-use super::{key_label, right, Act, Snap};
+use super::theme::{self, btn, Palette};
+use super::{capture_status, key_binding, right, Act, Snap};
 use crate::config::ClickerConfig;
 use crate::core::{CaptureTarget, StatusKind};
 use crate::i18n::{t, LANGUAGES};
@@ -32,37 +32,20 @@ pub fn show(ui: &mut egui::Ui, cfg: &mut ClickerConfig, snap: &Snap, p: &Palette
         for (label, value, target) in [
             (t("click_key"), cfg.hotkey.clone(), CaptureTarget::Click),
             (t("macro_key"), cfg.macro_hotkey.clone(), CaptureTarget::Macro),
+            (t("autokey_hotkey"), cfg.auto_key.hotkey.clone(), CaptureTarget::AutoKeyHotkey),
         ] {
             ui.horizontal(|ui| {
                 theme::cell(ui, 120.0, egui::Align::Min, |ui| ui.label(label));
-                egui::Frame::new().fill(p.panel_alt).stroke(egui::Stroke::new(1.0_f32, p.border)).corner_radius(theme::RADIUS_CONTROL).inner_margin(egui::Margin::symmetric(8, 3)).show(ui, |ui| {
-                    ui.set_min_width(120.0);
-                    ui.label(data(key_label(&value)).color(theme::AMBER));
-                });
-                let capturing = snap.capture == Some(target);
-                let button = if capturing {
-                    theme::filled(btn(t("press_key")).color(p.base), theme::AMBER)
-                } else {
-                    egui::Button::new(btn(t("record_key")))
-                };
-                if ui.add_enabled(snap.capture.is_none() || capturing, button).clicked() && !capturing {
-                    acts.push(Act::Capture(target));
-                }
+                key_binding(ui, p, snap, &value, target, 120.0, acts);
             });
         }
-        if let Some((msg, kind)) = &snap.status {
-            let color = match kind {
-                StatusKind::Ok => theme::PRIMARY,
-                StatusKind::Error => theme::ALERT,
-                StatusKind::Info => theme::AMBER,
-            };
-            ui.label(egui::RichText::new(msg).color(color));
-        }
+        capture_status(ui, snap, |c| matches!(c, CaptureTarget::Click | CaptureTarget::Macro | CaptureTarget::AutoKeyHotkey));
         ui.horizontal(|ui| {
             right(ui, |ui| {
                 if ui.button(btn(t("reset_hotkeys"))).clicked() {
                     cfg.hotkey = "f6".into();
                     cfg.macro_hotkey = "f7".into();
+                    cfg.auto_key.hotkey = "f8".into();
                     acts.push(Act::Status(t("hotkeys_reset_success").into(), StatusKind::Ok));
                 }
             });

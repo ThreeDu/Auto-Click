@@ -6,6 +6,7 @@ const CTRL: u32 = 0x11;
 const SHIFT: u32 = 0x10;
 const ALT: u32 = 0x12;
 const CMD: u32 = 0x5B;
+pub const MODIFIERS: [u32; 4] = [CTRL, SHIFT, ALT, CMD];
 
 #[rustfmt::skip]
 const NAMED: &[(&str, u32)] = &[
@@ -112,10 +113,18 @@ pub fn display(s: &str) -> String {
     s.to_uppercase().replace(['<', '>'], "")
 }
 
+/// Would pressing `injected` (what Auto Key / a macro sends) complete `hotkey`? Our own key presses
+/// show up in the key state the hotkeys are polled from, so such a pair would toggle itself.
+pub fn triggers(hotkey: &[u32], injected: &[u32]) -> bool {
+    let injected: Vec<u32> = injected.iter().map(|k| normalize_vk(*k)).collect();
+    !hotkey.is_empty() && hotkey.iter().all(|k| injected.contains(&normalize_vk(*k)))
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Action {
     ToggleClick,
     ToggleMacro,
+    ToggleAutoKey,
     HoldStart,
     HoldStop,
 }
@@ -127,10 +136,11 @@ pub struct HotkeyState {
     pressed: HashSet<u32>,
     click_down: bool,
     macro_down: bool,
+    autokey_down: bool,
 }
 
 impl HotkeyState {
-    pub fn on_key(&mut self, vk: u32, down: bool, click: Option<&[u32]>, macro_: Option<&[u32]>, hold_mode: bool) -> Vec<Action> {
+    pub fn on_key(&mut self, vk: u32, down: bool, click: Option<&[u32]>, macro_: Option<&[u32]>, autokey: Option<&[u32]>, hold_mode: bool) -> Vec<Action> {
         let vk = normalize_vk(vk);
         let mut out = Vec::new();
         let full = |pressed: &HashSet<u32>, combo: Option<&[u32]>| combo.is_some_and(|c| c.iter().all(|k| pressed.contains(&normalize_vk(*k))));
@@ -145,6 +155,10 @@ impl HotkeyState {
                 self.macro_down = true;
                 out.push(Action::ToggleMacro);
             }
+            if !self.autokey_down && full(&self.pressed, autokey) {
+                self.autokey_down = true;
+                out.push(Action::ToggleAutoKey);
+            }
         } else {
             self.pressed.remove(&vk);
             if self.click_down && has(click) {
@@ -155,6 +169,9 @@ impl HotkeyState {
             }
             if self.macro_down && has(macro_) {
                 self.macro_down = false;
+            }
+            if self.autokey_down && has(autokey) {
+                self.autokey_down = false;
             }
         }
         out
@@ -196,7 +213,7 @@ mod tests {
         let mut s = HotkeyState::default();
         let f6 = parse("f6").unwrap();
         let f7 = parse("f7").unwrap();
-        let mut run = |vk, down| s.on_key(vk, down, Some(&f6), Some(&f7), false);
+        let mut run = |vk, down| s.on_key(vk, down, Some(&f6), Some(&f7), None, false);
         assert_eq!(run(0x75, true), vec![Action::ToggleClick]);
         assert!(run(0x75, true).is_empty()); // auto-repeat
         assert!(run(0x75, false).is_empty());
@@ -208,12 +225,25 @@ mod tests {
     fn hold_mode_with_combo_and_left_right_modifiers() {
         let mut s = HotkeyState::default();
         let combo = parse("ctrl+shift+a").unwrap();
-        let mut run = |vk, down| s.on_key(vk, down, Some(&combo), None, true);
+        let mut run = |vk, down| s.on_key(vk, down, Some(&combo), None, None, true);
         assert!(run(0xA2, true).is_empty()); // left ctrl
         assert!(run(0xA1, true).is_empty()); // right shift
         assert_eq!(run(0x41, true), vec![Action::HoldStart]);
         assert!(run(0x41, true).is_empty());
         assert_eq!(run(0xA1, false), vec![Action::HoldStop]);
         assert!(run(0x41, false).is_empty());
+    }
+
+    #[test]
+    fn autokey_toggle_and_conflicts() {
+        let mut s = HotkeyState::default();
+        let f8 = parse("f8").unwrap();
+        assert_eq!(s.on_key(0x77, true, None, None, Some(&f8), false), vec![Action::ToggleAutoKey]);
+        assert!(s.on_key(0x77, true, None, None, Some(&f8), false).is_empty());
+        let p = |x: &str| parse(x).unwrap();
+        assert!(triggers(&p("f6"), &p("f6")));
+        assert!(triggers(&p("ctrl+f6"), &p("ctrl+shift+f6")));
+        assert!(!triggers(&p("ctrl+f6"), &p("ctrl+c")));
+        assert!(!triggers(&p("f6"), &p("space")));
     }
 }

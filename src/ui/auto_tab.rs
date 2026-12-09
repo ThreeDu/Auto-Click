@@ -1,29 +1,30 @@
 //! AUTO CLICK tab: interval, click options, location, repeat & jitter, start button.
 use super::theme::{self, bold, btn, caption, mono, readout, Palette};
 use super::{key_label, num_field, right, Act, Snap};
-use crate::config::ClickerConfig;
+use crate::config::{interval_ms, ClickerConfig};
 use crate::i18n::t;
 use crate::win::input::cursor_pos;
 
-/// Readout next to the interval title (interval_card.py `_update_readout`).
-fn interval_readout(total_ms: i64) -> String {
+/// Readout next to the interval title: rate for short intervals, period for long ones.
+/// `rate` is the per-second unit ("CPS"), `noun` the thing repeated ("click").
+fn interval_readout(total_ms: i64, rate: &str, noun: &str) -> String {
     if total_ms <= 0 {
         t("max_speed").into()
     } else if total_ms < 1000 {
-        format!("{:.1} CPS ({total_ms}ms)", 1000.0 / total_ms as f64)
+        format!("{:.1} {rate} ({total_ms}ms)", 1000.0 / total_ms as f64)
     } else {
-        format!("1 click / {:.1}s", total_ms as f64 / 1000.0)
+        format!("1 {noun} / {:.1}s", total_ms as f64 / 1000.0)
     }
 }
 
-pub fn show(ui: &mut egui::Ui, cfg: &mut ClickerConfig, snap: &Snap, p: &Palette, acts: &mut Vec<Act>) {
+/// H / M / S / MS inputs plus the preset group; shared by Auto Click and Auto Key.
+pub fn interval_card(ui: &mut egui::Ui, p: &Palette, id: &str, title: &str, [h, m, s, ms]: [&mut i64; 4], rate: &str, noun: &str) {
     let w = ui.available_width();
-
     theme::card(p).show(ui, |ui| {
         ui.set_width(w - 22.0);
         ui.horizontal(|ui| {
-            ui.label(theme::title(p, t("interval_title")));
-            right(ui, |ui| ui.label(readout(interval_readout(cfg.total_interval_ms()))));
+            ui.label(theme::title(p, t(title)));
+            right(ui, |ui| ui.label(readout(interval_readout(interval_ms(*h, *m, *s, *ms), rate, noun))));
         });
         // Each column: small label centered over its control, all controls on one baseline
         let column = |ui: &mut egui::Ui, width: f32, align: egui::Align, add: &mut dyn FnMut(&mut egui::Ui)| {
@@ -33,25 +34,26 @@ pub fn show(ui: &mut egui::Ui, cfg: &mut ClickerConfig, snap: &Snap, p: &Palette
             });
         };
         ui.horizontal(|ui| {
-            for (label, value, width, id) in [
-                ("H", &mut cfg.interval_hours, 40.0, "h"),
-                ("M", &mut cfg.interval_minutes, 40.0, "m"),
-                ("S", &mut cfg.interval_seconds, 40.0, "s"),
-                ("MS", &mut cfg.interval_ms, 60.0, "ms"),
-            ] {
+            for (label, value, width) in [("H", &mut *h, 40.0), ("M", &mut *m, 40.0), ("S", &mut *s, 40.0), ("MS", &mut *ms, 60.0)] {
                 column(ui, width, egui::Align::Center, &mut |ui| {
                     ui.label(caption(p, label));
-                    num_field(ui, ("interval", id), value, width, true, false, 0);
+                    num_field(ui, (id, label), value, width, true, false, 0);
                 });
             }
             right(ui, |ui| {
                 column(ui, 176.0, egui::Align::Max, &mut |ui| {
                     ui.label(caption(p, t("preset")));
-                    preset_group(ui, cfg, p);
+                    preset_group(ui, p, [&mut *h, &mut *m, &mut *s, &mut *ms]);
                 });
             });
         });
     });
+}
+
+pub fn show(ui: &mut egui::Ui, cfg: &mut ClickerConfig, snap: &Snap, p: &Palette, acts: &mut Vec<Act>) {
+    let w = ui.available_width();
+    let fields = [&mut cfg.interval_hours, &mut cfg.interval_minutes, &mut cfg.interval_seconds, &mut cfg.interval_ms];
+    interval_card(ui, p, "interval", "interval_title", fields, "CPS", "click");
 
     theme::card(p).show(ui, |ui| {
         ui.set_width(w - 22.0);
@@ -126,16 +128,16 @@ pub fn show(ui: &mut egui::Ui, cfg: &mut ClickerConfig, snap: &Snap, p: &Palette
 }
 
 /// The four CPS presets as one joined control; the one matching the current interval is lit.
-fn preset_group(ui: &mut egui::Ui, cfg: &mut ClickerConfig, p: &Palette) {
+fn preset_group(ui: &mut egui::Ui, p: &Palette, [h, m, s, ms_field]: [&mut i64; 4]) {
     let height = ui.spacing().interact_size.y;
     egui::Frame::new().fill(p.panel_alt).stroke(egui::Stroke::new(1.0_f32, p.border)).corner_radius(theme::RADIUS_CONTROL).inner_margin(2).show(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             for (label, ms) in [("10", 100), ("50", 20), ("100", 10), ("MAX", 1)] {
-                let active = cfg.total_interval_ms() == ms;
+                let active = interval_ms(*h, *m, *s, *ms_field) == ms;
                 let (fill, color) = if active { (p.hover, theme::CYAN) } else { (p.panel_alt, p.muted) };
                 if theme::action_button(ui, mono(label, 11.0).color(color), fill, p.hover, egui::vec2(40.0, height - 4.0)).clicked() {
-                    (cfg.interval_hours, cfg.interval_minutes, cfg.interval_seconds, cfg.interval_ms) = (0, 0, 0, ms);
+                    (*h, *m, *s, *ms_field) = (0, 0, 0, ms);
                 }
             }
         });
@@ -155,7 +157,7 @@ pub fn combo(ui: &mut egui::Ui, id: &str, value: &mut String, options: &[&str], 
 mod tests {
     #[test]
     fn readout_matches_python() {
-        assert_eq!(super::interval_readout(100), "10.0 CPS (100ms)");
-        assert_eq!(super::interval_readout(1500), "1 click / 1.5s");
+        assert_eq!(super::interval_readout(100, "CPS", "click"), "10.0 CPS (100ms)");
+        assert_eq!(super::interval_readout(1500, "CPS", "click"), "1 click / 1.5s");
     }
 }

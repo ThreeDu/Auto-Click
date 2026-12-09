@@ -1,4 +1,5 @@
 mod auto_tab;
+mod autokey_tab;
 mod bars;
 mod macro_tab;
 mod settings_tab;
@@ -26,13 +27,17 @@ pub struct Snap {
     pub real_delay: bool,
     pub picking: bool,
     pub capture: Option<CaptureTarget>,
+    pub last_capture: Option<CaptureTarget>,
     pub status: Option<(String, StatusKind)>,
     pub hud_visible: bool,
+    pub autokey_running: bool,
+    pub autokey_count: u64,
 }
 
 impl Snap {
     fn take(core: &Core) -> Self {
         let (clicking, count, cps, macro_running) = (core.clicking(), core.click_count(), core.cps(), core.macro_running());
+        let (autokey_running, autokey_count) = (core.autokey_running(), core.autokey_count());
         let s = core.lock_state();
         Self {
             clicking,
@@ -43,8 +48,11 @@ impl Snap {
             real_delay: s.real_delay,
             picking: s.picking,
             capture: s.capture,
+            last_capture: s.last_capture,
             status: s.status.clone(),
             hud_visible: s.hud_visible,
+            autokey_running,
+            autokey_count,
         }
     }
 }
@@ -53,6 +61,7 @@ impl Snap {
 pub enum Act {
     ToggleClick,
     ToggleMacro,
+    ToggleAutoKey,
     Record(bool),
     RealDelay(bool),
     Pick,
@@ -69,6 +78,7 @@ pub enum Act {
 #[derive(PartialEq, Clone, Copy)]
 enum Tab {
     Auto,
+    AutoKey,
     Macro,
     Settings,
 }
@@ -147,11 +157,16 @@ impl App {
         match act {
             Act::ToggleClick => core.toggle_click(),
             Act::ToggleMacro => core.toggle_macro(),
+            Act::ToggleAutoKey => core.toggle_autokey(),
             Act::Record(on) => core.set_recording(on),
             Act::RealDelay(on) => core.lock_state().real_delay = on,
             Act::Pick => core.start_pick(),
             Act::Capture(target) => core.start_capture(target),
-            Act::Status(msg, kind) => core.set_status(msg, kind),
+            Act::Status(msg, kind) => {
+                // Only Settings posts plain statuses; show them there
+                core.lock_state().last_capture = Some(CaptureTarget::Click);
+                core.set_status(msg, kind);
+            }
             Act::ToggleHud => core.toggle_hud(),
             Act::ToTray => core.hide_window(),
             Act::LoadProfile(name) => {
@@ -264,6 +279,7 @@ impl eframe::App for App {
                 ui.add_space(4.0);
                 match self.tab {
                     Tab::Auto => auto_tab::show(ui, &mut cfg, &snap, &p, &mut acts),
+                    Tab::AutoKey => autokey_tab::show(ui, &mut cfg, &snap, &p, &mut acts),
                     Tab::Macro => macro_tab::show(ui, &mut cfg, &snap, &p, &mut acts),
                     Tab::Settings => settings_tab::show(ui, &mut cfg, &snap, &p, &mut acts),
                 }
@@ -288,7 +304,7 @@ impl eframe::App for App {
             self.hidden_for_pick = false;
         }
 
-        let live = snap.clicking || snap.macro_running || snap.recording || self.tab == Tab::Auto;
+        let live = snap.clicking || snap.autokey_running || snap.macro_running || snap.recording || self.tab == Tab::Auto;
         if live {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
@@ -302,8 +318,8 @@ impl eframe::App for App {
 impl App {
     fn tabs(&mut self, ui: &mut egui::Ui, p: &Palette) {
         egui::Frame::new().fill(p.panel_alt).corner_radius(theme::RADIUS_PANEL).inner_margin(3).show(ui, |ui| {
-            ui.columns(3, |cols| {
-                for (col, (tab, key)) in cols.iter_mut().zip([(Tab::Auto, "tab_auto"), (Tab::Macro, "tab_macro"), (Tab::Settings, "tab_settings")]) {
+            ui.columns(4, |cols| {
+                for (col, (tab, key)) in cols.iter_mut().zip([(Tab::Auto, "tab_auto"), (Tab::AutoKey, "tab_autokey"), (Tab::Macro, "tab_macro"), (Tab::Settings, "tab_settings")]) {
                     let selected = self.tab == tab;
                     let fill = if selected { p.hover } else { p.panel_alt };
                     let text = theme::btn(t(key)).color(if selected { p.text } else { p.muted });
@@ -441,4 +457,59 @@ fn show_picker_banner(ctx: &egui::Context, core: Arc<Core>) {
 /// "[F6]" style label for a hotkey string.
 pub fn key_label(s: &str) -> String {
     hotkey::display(s)
+}
+
+/// Amber key box plus a RECORD button that captures a key for `target`. Only one capture runs
+/// at a time, so the other buttons are disabled meanwhile.
+pub fn key_binding(ui: &mut egui::Ui, p: &Palette, snap: &Snap, value: &str, target: CaptureTarget, box_width: f32, acts: &mut Vec<Act>) {
+    egui::Frame::new()
+        .fill(p.panel_alt)
+        .stroke(egui::Stroke::new(1.0_f32, p.border))
+        .corner_radius(theme::RADIUS_CONTROL)
+        .inner_margin(egui::Margin::symmetric(8, 3))
+        .show(ui, |ui| {
+            ui.set_min_width(box_width);
+            let text = if value.is_empty() { t("set_key").to_string() } else { key_label(value) };
+            ui.label(theme::data(text).color(theme::AMBER));
+        });
+    let capturing = snap.capture == Some(target);
+    let button = if capturing {
+        theme::filled(theme::btn(t("press_key")).color(p.base), theme::AMBER)
+    } else {
+        egui::Button::new(theme::btn(t("record_key")))
+    };
+    if ui.add_enabled(snap.capture.is_none() || capturing, button).clicked() && !capturing {
+        acts.push(Act::Capture(target));
+    }
+}
+
+/// The capture status line, drawn only in the card whose capture produced it.
+pub fn capture_status(ui: &mut egui::Ui, snap: &Snap, owns: impl Fn(CaptureTarget) -> bool) {
+    let Some((msg, kind)) = &snap.status else { return };
+    if !snap.last_capture.is_some_and(owns) {
+        return;
+    }
+    let color = match kind {
+        StatusKind::Ok => theme::PRIMARY,
+        StatusKind::Error => theme::ALERT,
+        StatusKind::Info => theme::AMBER,
+    };
+    ui.label(egui::RichText::new(msg).color(color));
+}
+
+/// Compact key button for list rows (macro steps, Auto Key entries): shows the key, "SET KEY"
+/// when empty, or "PRESS KEY..." while capturing it; clicking starts the capture.
+pub fn key_cell(ui: &mut egui::Ui, p: &Palette, snap: &Snap, value: &str, target: CaptureTarget, width: f32, acts: &mut Vec<Act>) {
+    let capturing = snap.capture == Some(target);
+    let (text, fill) = if capturing {
+        (theme::btn(t("press_key")).color(p.base), theme::AMBER)
+    } else if value.is_empty() {
+        (theme::btn(t("set_key")).color(p.muted), p.panel_alt)
+    } else {
+        (theme::data(key_label(value)).color(theme::AMBER), p.panel_alt)
+    };
+    let button = egui::Button::new(text).fill(fill).min_size(egui::vec2(width, 0.0));
+    if ui.add_enabled(snap.capture.is_none() || capturing, button).clicked() && !capturing {
+        acts.push(Act::Capture(target));
+    }
 }

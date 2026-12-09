@@ -8,7 +8,7 @@ pub fn status(ui: &mut egui::Ui, cfg: &ClickerConfig, snap: &Snap, p: &Palette) 
     theme::card(p).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.columns(3, |c| {
-            let (text, color) = if snap.clicking { (t("active"), theme::PRIMARY) } else { (t("standby"), p.muted) };
+            let (text, color) = if snap.clicking || snap.autokey_running { (t("active"), theme::PRIMARY) } else { (t("standby"), p.muted) };
             c[0].label(bold(text, 11.0).color(color));
             c[1].vertical_centered(|ui| ui.label(data(format!("CLICKS: {}", group(snap.count))).color(p.text)));
             right(&mut c[2], |ui| {
